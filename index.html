@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#6ec1ec">
+<title>For you</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<!-- Backdrop: a sunny beach while she plays, Japan at dusk once the last reveal is open. -->
+<div id="scene" aria-hidden="true">
+  <div class="beach">
+    <div class="sun"></div>
+    <svg class="cloud c1" viewBox="0 0 120 40"><g fill="#fff"><ellipse cx="35" cy="26" rx="28" ry="12"/><ellipse cx="62" cy="18" rx="26" ry="16"/><ellipse cx="88" cy="27" rx="24" ry="11"/></g></svg>
+    <svg class="cloud c2" viewBox="0 0 120 40"><g fill="#fff"><ellipse cx="35" cy="26" rx="28" ry="12"/><ellipse cx="62" cy="18" rx="26" ry="16"/><ellipse cx="88" cy="27" rx="24" ry="11"/></g></svg>
+    <svg class="shore" viewBox="0 0 400 200" preserveAspectRatio="none">
+      <defs><linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a9fcf"/><stop offset="1" stop-color="#8fe3e2"/></linearGradient></defs>
+      <rect y="30" width="400" height="130" fill="url(#sea)"/>
+      <g stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M40 56H70"/><path d="M150 72H190"/><path d="M280 50H305"/><path d="M90 96H120"/><path d="M230 104H275"/><path d="M330 84H360"/></g>
+      <path d="M0 136 Q50 122 100 136 T200 136 T300 136 T400 136 V170 H0Z" fill="#fff" opacity=".9"/>
+      <path d="M0 144 Q50 131 100 144 T200 144 T300 144 T400 144 V170 H0Z" fill="#ecd49a"/>
+      <path d="M0 152 Q50 142 100 152 T200 152 T300 152 T400 152 V200 H0Z" fill="#f8e2b0"/>
+    </svg>
+    <svg class="brolly" viewBox="0 0 100 112">
+      <path d="M50 26 L60 110" stroke="#8a5a2b" stroke-width="3.500" stroke-linecap="round"/>
+      <path d="M4 44 Q50 -12 96 44 Z" fill="#d24a3a"/>
+      <path d="M22 44 Q32 8 50 6 L50 44Z M78 44 Q68 8 50 6 L50 44Z" fill="#fff"/>
+      <path d="M38 44 Q42 10 50 6 Q58 10 62 44Z" fill="#d24a3a"/>
+    </svg>
+  </div>
+  <div class="dusk">
+    <svg class="ridge" viewBox="0 0 400 200" preserveAspectRatio="none">
+      <path d="M0 90 Q60 40 120 80 T240 70 T400 50 V200 H0Z" fill="#3a2560"/>
+      <path d="M0 140 Q80 90 160 130 T320 120 T400 130 V200 H0Z" fill="#221740"/>
+    </svg>
+    <span class="petal"></span><span class="petal"></span><span class="petal"></span><span class="petal"></span><span class="petal"></span>
+    <span class="petal"></span><span class="petal"></span><span class="petal"></span><span class="petal"></span><span class="petal"></span>
+  </div>
+</div>
+
+<header class="top">
+  <h1 id="site-title"></h1>
+  <div id="map" class="map" aria-hidden="true"></div>
+  <p id="distance" class="distance" aria-live="polite"></p>
+  <ol id="dots" class="dots" aria-label="Progress"></ol>
+</header>
+
+<main id="main"></main>
+
+<noscript><p class="noscript">This page needs JavaScript switched on.</p></noscript>
+
+<script src="js/content.js"></script>
+<script src="js/scenes.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
