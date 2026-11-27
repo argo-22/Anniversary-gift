@@ -54,14 +54,17 @@
   // level/phase = the screen she is looking at; max = how many levels she has solved.
   // Keeping them apart lets her go back to an earlier level without losing progress.
   var state = { level: -1, phase: 'intro', max: 0, revealed: false, picks: [] };
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
+  // Progress lives only in this tab (sessionStorage): a refresh or a trip to another app
+  // keeps her place, but every fresh open of the link starts from the beginning.
+  try { localStorage.removeItem(KEY); } catch (e) { /* older builds kept progress here for good */ }
+  function save() { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
   function load() {
     try {
-      if (/[?&]reset\b/.test(location.search)) { localStorage.removeItem(KEY);
+      if (/[?&]reset\b/.test(location.search)) { sessionStorage.removeItem(KEY);
         try { history.replaceState(null, '', location.pathname); } catch (e2) { /* file:// */ }
         return;
       }
-      var s = JSON.parse(localStorage.getItem(KEY));
+      var s = JSON.parse(sessionStorage.getItem(KEY));
       if (s && typeof s.level === 'number' && s.level >= -1 && s.level < N) {
         state.level = s.level;
         state.phase = s.level < 0 ? 'intro' : (s.phase === 'reward' ? 'reward' : 'play');
