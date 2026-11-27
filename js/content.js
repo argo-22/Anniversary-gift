@@ -137,7 +137,7 @@ window.CONTENT = {
     {
       type: 'words',
       title: 'In your words',
-      prompt: 'Something you once said to me. Tap the words to put it back together. Tap a word in the sentence to take it back.',
+      prompt: 'Something you often say to me. Tap the words to put it back together. Tap a word in the sentence to take it back.',
       sentence: 'No Arch, not Uniqlo, can you please wear something decent when you are with me!',
       hints: [
         'You were talking about my clothes.',
