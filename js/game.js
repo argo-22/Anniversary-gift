@@ -51,7 +51,9 @@
   }
 
   /* -------------------------------------------------------------- state */
-  var state = { level: -1, phase: 'intro', revealed: false, picks: [] };
+  // level/phase = the screen she is looking at; max = how many levels she has solved.
+  // Keeping them apart lets her go back to an earlier level without losing progress.
+  var state = { level: -1, phase: 'intro', max: 0, revealed: false, picks: [] };
   function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ } }
   function load() {
     try {
@@ -63,17 +65,17 @@
       if (s && typeof s.level === 'number' && s.level >= -1 && s.level < N) {
         state.level = s.level;
         state.phase = s.level < 0 ? 'intro' : (s.phase === 'reward' ? 'reward' : 'play');
+        var earned = state.level < 0 ? 0 : state.level + (state.phase === 'reward' ? 1 : 0);
+        state.max = Math.max(earned, typeof s.max === 'number' ? Math.min(N, Math.max(0, s.max)) : 0);
         state.revealed = !!s.revealed;
         state.picks = Array.isArray(s.picks) ? s.picks : [];
       }
     } catch (e) { /* ignore */ }
   }
   function doneCount() {
-    if (state.level < 0) return 0;
-    if (state.phase === 'play') return state.level;
     // The last step only counts once she has opened the final reveal.
-    if (state.level === N - 1) return state.revealed ? N : N - 1;
-    return state.level + 1;
+    if (state.max >= N) return state.revealed ? N : N - 1;
+    return state.max;
   }
 
   /* ---------------------------------------------------------------- map */
@@ -89,7 +91,32 @@
     var va = toVec(a), vb = toVec(b);
     return Math.acos(Math.max(-1, Math.min(1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2])));
   }
-  function km(a, b) { return 6371 * angle(a, b); }
+  // Distance in km on the WGS-84 ellipsoid (Vincenty), the same figure surveyors and
+  // airlines quote. Falls back to a sphere if it ever fails to converge.
+  function km(p1, p2) {
+    var A = 6378137, F = 1 / 298.257223563, B = A * (1 - F);
+    var L = (p2.lon - p1.lon) * RAD;
+    var U1 = Math.atan((1 - F) * Math.tan(p1.lat * RAD)), U2 = Math.atan((1 - F) * Math.tan(p2.lat * RAD));
+    var sU1 = Math.sin(U1), cU1 = Math.cos(U1), sU2 = Math.sin(U2), cU2 = Math.cos(U2);
+    var l = L, lp, it = 0, sS, cS, S, sA, c2A, c2M, C;
+    do {
+      var sl = Math.sin(l), cl = Math.cos(l);
+      sS = Math.sqrt(Math.pow(cU2 * sl, 2) + Math.pow(cU1 * sU2 - sU1 * cU2 * cl, 2));
+      if (sS === 0) return 0;
+      cS = sU1 * sU2 + cU1 * cU2 * cl; S = Math.atan2(sS, cS);
+      sA = cU1 * cU2 * sl / sS; c2A = 1 - sA * sA;
+      c2M = c2A ? cS - 2 * sU1 * sU2 / c2A : 0;
+      C = F / 16 * c2A * (4 + F * (4 - 3 * c2A));
+      lp = l;
+      l = L + (1 - C) * F * sA * (S + C * sS * (c2M + C * cS * (-1 + 2 * c2M * c2M)));
+    } while (Math.abs(l - lp) > 1e-12 && ++it < 200);
+    if (it >= 200) return 6371.0088 * angle(p1, p2);
+    var u2 = c2A * (A * A - B * B) / (B * B);
+    var AA = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
+    var BB = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
+    var dS = BB * sS * (c2M + BB / 4 * (cS * (-1 + 2 * c2M * c2M) - BB / 6 * c2M * (-3 + 4 * sS * sS) * (-3 + 4 * c2M * c2M)));
+    return B * AA * (S - dS) / 1000;
+  }
   // Point a fraction t of the way along the great circle from a to b.
   function along(a, b, t) {
     var w = angle(a, b);
@@ -181,12 +208,23 @@
   function header(animate) {
     var dots = document.getElementById('dots'), done = doneCount();
     dots.textContent = '';
+    // Each dot is a way back: any level she has reached can be opened again.
     for (var i = 0; i < N; i++) {
-      dots.appendChild(el('li', { class: (i < done ? 'done' : '') + (i === state.level && i >= done ? ' now' : '') }));
+      (function (i) {
+        var open = i <= state.max && i < N;
+        var b = el('button', {
+          type: 'button',
+          'aria-label': 'Level ' + (i + 1) + (i < done ? ', done' : '') + (open ? '' : ', locked'),
+          onclick: function () { if (open) go(i, 'play'); }
+        });
+        if (!open) b.disabled = true;
+        if (i === state.level) b.setAttribute('aria-current', 'step');
+        dots.appendChild(el('li', { class: (i < done ? 'done' : '') + (i === state.level ? ' now' : '') }, b));
+      })(i);
     }
     map.set(done / N, animate);
-    // The whole page turns from the beach to Japan at dusk once the last reveal is open.
-    document.body.classList.toggle('japan', done === N);
+    // The whole page turns from the beach to Japan at dusk while the last reveal is open.
+    document.body.classList.toggle('japan', done === N && state.level === N - 1 && state.phase === 'reward');
   }
 
   /* -------------------------------------------------------------- photo */
@@ -229,6 +267,17 @@
     return c.toDataURL('image/jpeg', .85);
   }
 
+  // Full-screen view of a photo; a tap anywhere closes it.
+  function zoom(src, caption) {
+    var z = el("button", { class: "zoom", type: "button", "aria-label": "Close photo" }, [
+      el("img", { src: src, alt: caption || "" }),
+      caption ? el("span", { class: "zcap", text: caption }) : null,
+      el("span", { class: "zclose", text: "Tap to close" })
+    ]);
+    z.addEventListener("click", function () { z.remove(); });
+    document.body.appendChild(z); z.focus();
+  }
+
   /* ------------------------------------------------------------- levels */
   var LEVELS = {};
 
@@ -237,6 +286,7 @@
     var n = cfg.grid || 4, total = n * n;
     var order = scramble(total);            // order[pos] = tile that currently sits at pos
     var sel = -1, tiles = [], ready = false, finished = false;
+    var wasHome = [], suppressClick = false;   // set up before getPhoto, which answers at once when the photo is cached
     var grid = el('div', { class: 'puzzle' });
     var loading = el('p', { class: 'loading', text: '…' });
     body.appendChild(loading);
@@ -246,6 +296,7 @@
       loading.remove();
       grid.style.gridTemplateColumns = 'repeat(' + n + ', 1fr)';
       grid.style.aspectRatio = String(photo.ratio);
+      grid.style.width = "min(100%, " + (58 * photo.ratio).toFixed(1) + "vh)";   // keep a tall photo on one screen
       for (var pos = 0; pos < total; pos++) {
         (function (pos) {
           var b = el('button', { class: 'tile', type: 'button' });
@@ -259,8 +310,6 @@
       body.appendChild(grid);
       draw(); ready = true;
     });
-
-    var wasHome = [], suppressClick = false;
 
     // Slide a tile from an offset back to its own cell.
     function glide(b, dx, dy) {
@@ -332,7 +381,10 @@
       b.addEventListener('pointercancel', function (e) { end(e, true); });
       b.addEventListener('click', function () { if (!suppressClick) tap(pos); });
     }
-    function buzz(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* no haptics */ } }
+    function buzz(pattern) { try {
+      var ua = navigator.userActivation;
+      if (navigator.vibrate && (!ua || ua.hasBeenActive)) navigator.vibrate(pattern);
+    } catch (e) { /* no haptics */ } }
 
     function draw() {
       var home = 0, fresh = false;
@@ -373,73 +425,91 @@
     };
   };
 
-  /* 2. Put the milestones in order ---------------------------------------- */
+  /* 2. Put the moments in order: tap photos onto a timeline ------------- */
   LEVELS.order = function (body, cfg, api) {
     var items = cfg.items, n = items.length;
-    var order = scramble(n);                // order[pos] = item shown at pos
+    var show = scramble(n);                 // display order of the photos in the pool
+    var slots = range(n).map(function () { return null; });   // slots[pos] = item index
+    var used = range(n).map(function () { return false; });
     var locked = range(n).map(function () { return false; });
     var finished = false;
-    var list = el('ol', { class: 'rows' });
-    body.appendChild(list);
-    body.appendChild(el('div', { class: 'actions' }, el('button', { class: 'btn wide', type: 'button', text: 'Check', onclick: check })));
+    var line = el('ol', { class: 'timeline' }), pool = el('div', { class: 'tpool' });
+    body.appendChild(line); body.appendChild(pool);
 
-    function target(pos, dir) {
-      var j = pos + dir;
-      while (j >= 0 && j < n && locked[j]) j += dir;
-      return (j >= 0 && j < n) ? j : -1;
+    function pic(src) {
+      var img = el('img', { src: src, alt: '', draggable: 'false' });
+      img.onerror = function () { img.replaceWith(el('span', { class: 'nopic', text: '📷' })); };
+      return img;
     }
+    // Build each node once so images are not reloaded on every tap.
+    var slotNodes = range(n).map(function (pos) {
+      var b = el('button', { class: 'tslot', type: 'button', onclick: function () {
+        if (locked[pos]) zoom(items[pos].photo, items[pos].date); else takeBack(pos);
+      } });
+      var li = el('li', null, [b, el('span', { class: 'tdate' })]);
+      line.appendChild(li);
+      return { li: li, btn: b, date: li.lastChild };
+    });
+    var poolNodes = [];
+    show.forEach(function (it) {
+      var b = el('button', { class: 'tphoto', type: 'button', 'aria-label': 'Moment', onclick: function () { place(it); } }, pic(items[it].photo));
+      poolNodes[it] = b; pool.appendChild(b);
+    });
+
     function draw() {
-      list.textContent = '';
-      order.forEach(function (it, pos) {
-        var item = items[it], row;
-        if (locked[pos]) {
-          row = el('li', { class: 'row locked' }, [
-            el('span', { class: 'tick', text: '✓' }),
-            el('span', { class: 'txt' }, [item.text, el('span', { class: 'date', text: item.date || '' })])
-          ]);
-        } else {
-          var up = el('button', { class: 'arrow', type: 'button', 'aria-label': 'Move up', text: '▲', onclick: function () { move(pos, -1); } });
-          var down = el('button', { class: 'arrow', type: 'button', 'aria-label': 'Move down', text: '▼', onclick: function () { move(pos, 1); } });
-          if (target(pos, -1) < 0) up.disabled = true;
-          if (target(pos, 1) < 0) down.disabled = true;
-          row = el('li', { class: 'row' }, [up, down, el('span', { class: 'txt', text: item.text })]);
-        }
-        list.appendChild(row);
+      slots.forEach(function (it, pos) {
+        var s = slotNodes[pos];
+        s.btn.textContent = '';
+        if (it === null) s.btn.appendChild(el('span', { class: 'tnum', text: String(pos + 1) }));
+        else s.btn.appendChild(pic(items[it].photo));
+        s.btn.classList.toggle('filled', it !== null);
+        s.btn.classList.toggle('locked', locked[pos]);
+        s.btn.disabled = it === null;
+        s.btn.setAttribute('aria-label', 'Place ' + (pos + 1) + (locked[pos] ? ', ' + items[pos].date : ''));
+        s.date.textContent = locked[pos] ? (items[pos].date || '') : '';
+      });
+      poolNodes.forEach(function (b, it) {
+        b.classList.toggle('used', used[it]);
+        b.disabled = used[it];
       });
     }
-    function move(pos, dir) {
-      var j = target(pos, dir);
-      if (finished || j < 0) return;
-      var t = order[pos]; order[pos] = order[j]; order[j] = t;
-      api.say(''); draw();
-    }
-    function lockRight() {
+    function evaluate() {
       var c = 0;
-      order.forEach(function (it, pos) { if (it === pos) { locked[pos] = true; c++; } });
-      return c;
+      slots.forEach(function (it, pos) {
+        if (it === pos) { locked[pos] = true; c++; }
+        else if (it !== null) { used[it] = false; slots[pos] = null; }
+      });
+      if (c === n) { draw(); finished = true; api.solved(); return; }
+      api.say(c + ' of ' + n + ' in the right place');
+      shake(line);
+      draw();
     }
-    function check() {
-      if (finished) return;
-      var c = lockRight(); draw();
-      if (c === n) { finished = true; api.solved(); }
-      else { api.say(c + ' of ' + n + ' in the right place'); shake(list); }
+    function place(it) {
+      if (finished || used[it]) return;
+      var pos = slots.indexOf(null);
+      if (pos < 0) return;
+      slots[pos] = it; used[it] = true; api.say('');
+      if (slots.indexOf(null) < 0) {
+        draw();
+        setTimeout(evaluate, reduced ? 0 : 450);   // let her see the last one land
+      } else draw();
+    }
+    function takeBack(pos) {
+      if (finished || locked[pos] || slots[pos] === null) return;
+      used[slots[pos]] = false; slots[pos] = null; draw();
     }
     draw();
     return {
       assist: function () {
         if (finished) return;
-        for (var pos = 0; pos < n; pos++) {
-          if (!locked[pos]) {
-            var from = order.indexOf(pos);
-            order[from] = order[pos]; order[pos] = pos; locked[pos] = true;
-            break;
-          }
-        }
-        var left = locked.filter(function (l) { return !l; }).length;
-        if (left <= 1) lockRight();           // the last one can only go in one place
-        draw();
-        if (locked.every(Boolean)) { finished = true; api.solved(); }
-        else api.say('');
+        var pos = locked.indexOf(false);
+        if (slots[pos] !== null) { used[slots[pos]] = false; slots[pos] = null; }
+        var k = slots.indexOf(pos);
+        if (k >= 0) slots[k] = null;
+        slots[pos] = pos; used[pos] = true; locked[pos] = true;
+        if (locked.every(Boolean)) { draw(); finished = true; api.solved(); }
+        else if (slots.indexOf(null) < 0) evaluate();
+        else { api.say(''); draw(); }
       }
     };
   };
@@ -501,26 +571,36 @@
     };
   };
 
-  /* 4. Memory match: photo on one card, its caption on the other ---------- */
+  /* 4. Memory match: each nicknamed photo card pairs with a city card ----- */
   LEVELS.memory = function (body, cfg, api) {
     var cards = [];
-    cfg.pairs.forEach(function (p, id) { cards.push({ id: id, kind: 'photo' }); cards.push({ id: id, kind: 'text' }); });
+    cfg.pairs.forEach(function (p, id) { cards.push({ id: id, kind: 'photo' }); cards.push({ id: id, kind: 'city' }); });
     shuffle(cards);
     var up = [], matched = {}, timer = 0, finished = false, found = 0;
     var grid = el('div', { class: 'memory' });
 
     cards.forEach(function (card, idx) {
-      var pair = cfg.pairs[card.id], face;
-      if (card.kind === 'text') {
-        face = el('span', { class: 'face text', text: pair.caption });
-      } else {
-        face = el('span', { class: 'face' });
-        var img = el('img', { alt: '' });
-        img.onerror = function () { face.textContent = ''; face.appendChild(el('span', { class: 'fallback', text: pair.fallback || '📷' })); };
+      var pair = cfg.pairs[card.id], back, face;
+      if (card.kind === 'photo') {
+        back = el('span', { class: 'back label' }, el('span', { text: pair.label }));
+        face = el('span', { class: 'face photo' });
+        var img = el('img', { alt: pair.label, draggable: 'false' });
+        img.onerror = function () { img.replaceWith(el('span', { class: 'fallback', text: '📷' })); };
         img.src = pair.photo;
         face.appendChild(img);
+        face.appendChild(el('span', { class: 'tag', text: pair.label }));
+      } else {
+        back = el('span', { class: 'back stamp', text: cfg.cityBack || '✈' });
+        face = el('span', { class: 'face city' }, [
+          el('span', { class: 'cityname', text: pair.city }),
+          el('span', { class: 'citysub', text: pair.label })
+        ]);
       }
-      card.node = el('button', { class: 'mcard', type: 'button', 'aria-label': 'Card ' + (idx + 1), onclick: function () { tap(idx); } }, ['?', face]);
+      card.node = el('button', {
+        class: 'mcard ' + card.kind, type: 'button',
+        'aria-label': card.kind === 'photo' ? pair.label : 'City card ' + (idx + 1),
+        onclick: function () { tap(idx); }
+      }, [back, face]);
       grid.appendChild(card.node);
     });
     body.appendChild(grid);
@@ -537,13 +617,14 @@
       else api.say(found + ' of ' + cfg.pairs.length + ' pairs found', true);
     }
     function tap(idx) {
+      if (matched[idx] && cards[idx].kind === 'photo') { var p = cfg.pairs[cards[idx].id]; zoom(p.photo, p.label + ' · ' + p.city); return; }
       if (finished || matched[idx] || up.indexOf(idx) >= 0) return;
       if (up.length === 2) close();           // tapping on moves things along; no waiting
       up.push(idx); cards[idx].node.classList.add('up');
       if (up.length < 2) return;
       var a = cards[up[0]], b = cards[up[1]];
-      if (a.id === b.id) { var i = up[0], j = up[1]; up = []; match(i, j); }
-      else timer = setTimeout(close, 1600);
+      if (a.id === b.id && a.kind !== b.kind) { var i = up[0], j = up[1]; up = []; match(i, j); }
+      else timer = setTimeout(close, 1800);
     }
     return {
       assist: function () {
@@ -685,8 +766,8 @@
       var card = el('div', { class: 'postcard back' }, [
         el('span', { class: 'postmark', text: r.postmark || '' }),
         el('span', { class: 'stamp', text: r.stamp || '' }),
-        el('p', { class: 'addr', text: r.to || '' }),
-        el('p', { class: 'addr', text: r.from || '' }),
+        r.to ? el('p', { class: 'addr', text: r.to }) : null,
+        r.from ? el('p', { class: 'addr', text: r.from }) : null,
         el('h3', { class: 'place', text: r.place || '' })
       ]);
       (r.lines || []).forEach(function (l) { card.appendChild(el('p', { class: 'msg', text: l })); });
@@ -756,7 +837,21 @@
 
   /* ------------------------------------------------------------ screens */
   function go(level, phase) {
-    state.level = level; state.phase = phase; save(); render(true);
+    state.level = level; state.phase = phase;
+    if (phase === 'reward') state.max = Math.max(state.max, level + 1);
+    save(); render(true);
+  }
+
+  // Back / Next row at the top of each card. Back always works; Next only
+  // appears for a step she has already unlocked, so nothing can be skipped.
+  function navRow() {
+    var idx = state.level, play = state.phase === 'play';
+    var back = play ? (idx > 0 ? [idx - 1, 'reward'] : [-1, 'intro']) : [idx, 'play'];
+    var next = play && idx < state.max ? [idx, 'reward'] : null;
+    return el('div', { class: 'nav' }, [
+      el('button', { class: 'navbtn', type: 'button', text: '‹ Back', onclick: function () { go(back[0], back[1]); } }),
+      next ? el('button', { class: 'navbtn', type: 'button', text: 'What it unlocked ›', onclick: function () { go(next[0], next[1]); } }) : null
+    ]);
   }
 
   function renderIntro() {
@@ -775,6 +870,7 @@
     var hints = cfg.hints || [], asked = 0, over = false;
 
     main.appendChild(el('section', { class: 'card' }, [
+      navRow(),
       el('p', { class: 'eyebrow', text: 'Level ' + (idx + 1) + ' of ' + N }),
       el('h2', { text: cfg.title }),
       el('p', { class: 'prompt', text: cfg.prompt }),
@@ -814,6 +910,7 @@
     var box = el('div', { class: 'reward' });
     var actions = el('div', { class: 'actions' });
     main.appendChild(el('section', { class: 'card' }, [
+      navRow(),
       el('p', { class: 'eyebrow', text: 'Level ' + (idx + 1) + ' of ' + N + ' · unlocked' }),
       el('h2', { text: r.heading || '' }),
       box, actions
@@ -825,7 +922,7 @@
     });
     if (idx === N - 1) {
       main.appendChild(el('button', { class: 'again', type: 'button', text: 'Start again from the beginning', onclick: function () {
-        state.revealed = false; state.picks = []; go(-1, 'intro');
+        state.max = 0; state.revealed = false; state.picks = []; go(-1, 'intro');
       } }));
     }
   }
